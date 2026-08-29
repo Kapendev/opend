@@ -411,7 +411,6 @@ void put(R, E)(ref R r, E e)
     }
     //Optional optimization block for straight up array to array copy.
     else static if (isDynamicArray!R &&
-                    !isAutodecodableString!R &&
                     isDynamicArray!E &&
                     is(typeof(r[] = e[])))
     {
@@ -439,21 +438,8 @@ void put(R, E)(ref R r, E e)
     //We can use "put" here, so we can recursively test a RoR of E.
     else static if (isInputRange!E && is(typeof(put(r, e.front))))
     {
-        //Special optimization: If E is a narrow string, and r accepts characters no-wider than the string's
-        //Then simply feed the characters 1 by 1.
-        static if (isAutodecodableString!E && !isAggregateType!E && (
-            (is(E : const  char[]) && is(typeof(doPut(r,  char.max))) && !is(typeof(doPut(r, dchar.max))) &&
-                !is(typeof(doPut(r, wchar.max)))) ||
-            (is(E : const wchar[]) && is(typeof(doPut(r, wchar.max))) && !is(typeof(doPut(r, dchar.max)))) ) )
-        {
-            foreach (c; e)
-                doPut(r, c);
-        }
-        else
-        {
-            for (; !e.empty; e.popFront())
+        for (; !e.empty; e.popFront())
                 put(r, e.front);
-        }
     }
     else
     {
@@ -1136,7 +1122,6 @@ See_Also:
  */
 enum bool isRandomAccessRange(R) =
     is(typeof(lvalueOf!R[1]) == ElementType!R)
-    && !(isAutodecodableString!R && !isAggregateType!R)
     && isForwardRange!R
     && (isBidirectionalRange!R || isInfinite!R)
     && (hasLength!R || isInfinite!R)
@@ -1146,8 +1131,6 @@ enum bool isRandomAccessRange(R) =
 ///
 @safe unittest
 {
-    import std.traits : isAggregateType, isAutodecodableString;
-
     alias R = int[];
 
     // range is finite and bidirectional or infinite and forward.
@@ -1158,7 +1141,6 @@ enum bool isRandomAccessRange(R) =
     auto e = r[1]; // can index
     auto f = r.front;
     static assert(is(typeof(e) == typeof(f))); // same type for indexed and front
-    static assert(!(isAutodecodableString!R && !isAggregateType!R)); // narrow strings cannot be indexed as ranges
     static assert(hasLength!R || isInfinite!R); // must have length or be infinite
 
     // $ must work as it does with arrays if opIndex works with $
@@ -1606,8 +1588,7 @@ length, use $(REF representation, std, string) or $(REF byCodeUnit, std, utf).
 template hasLength(R)
 {
     static if (is(typeof(((R* r) => r.length)(null)) Length))
-        enum bool hasLength = is(Length == size_t) &&
-                              !(isAutodecodableString!R && !isAggregateType!R);
+        enum bool hasLength = is(Length == size_t);
     else
         enum bool hasLength = false;
 }
@@ -1705,7 +1686,6 @@ The following expression must be true for `hasSlicing` to be `true`:
 
 ----
     isForwardRange!R
-    && !(isAutodecodableString!R && !isAggregateType!R)
     && is(typeof((R r) { return r[1 .. 1].length; } (R.init)) == size_t)
     && (is(typeof(lvalueOf!R[1 .. 1]) == R) || isInfinite!R)
     && (!is(typeof(lvalueOf!R[0 .. $])) || is(typeof(lvalueOf!R[0 .. $]) == R))
@@ -1718,7 +1698,6 @@ The following expression must be true for `hasSlicing` to be `true`:
 ----
  */
 enum bool hasSlicing(R) = isForwardRange!R
-    && !(isAutodecodableString!R && !isAggregateType!R)
     && is(typeof((R r) { return r[1 .. 1].length; } (R.init)) == size_t)
     && (is(typeof(lvalueOf!R[1 .. 1]) == R) || isInfinite!R)
     && (!is(typeof(lvalueOf!R[0 .. $])) || is(typeof(lvalueOf!R[0 .. $]) == R))
@@ -1802,20 +1781,6 @@ if (isInputRange!Range && !isInfinite!Range)
     else
     {
         size_t result;
-        static if (autodecodeStrings && isNarrowString!Range)
-        {
-            import std.utf : codeUnitLimit;
-            result = range.length;
-            foreach (const i, const c; range)
-            {
-                if (c >= codeUnitLimit!Range)
-                {
-                    result = i;
-                    break;
-                }
-            }
-            range = range[result .. $];
-        }
         for ( ; !range.empty ; range.popFront() )
             ++result;
         return result;
@@ -1832,20 +1797,6 @@ if (isInputRange!Range)
     else
     {
         size_t result;
-        static if (autodecodeStrings && isNarrowString!Range)
-        {
-            import std.utf : codeUnitLimit;
-            result = upTo > range.length ? range.length : upTo;
-            foreach (const i, const c; range[0 .. result])
-            {
-                if (c >= codeUnitLimit!Range)
-                {
-                    result = i;
-                    break;
-                }
-            }
-            range = range[result .. $];
-        }
         for ( ; result < upTo && !range.empty ; range.popFront() )
             ++result;
         return result;
@@ -2317,7 +2268,7 @@ equivalent to `popFront(array)`. For $(GLOSSARY narrow strings),
 point).
 */
 void popFront(T)(scope ref inout(T)[] a) @safe pure nothrow @nogc
-if (!isAutodecodableString!(T[]) && !is(T[] == void[]))
+if (!is(T[] == void[]))
 {
     assert(a.length, "Attempting to popFront() past the end of an array of " ~ T.stringof);
     a = a[1 .. $];
@@ -2339,8 +2290,7 @@ if (!isAutodecodableString!(T[]) && !is(T[] == void[]))
 }
 
 /// ditto
-void popFront(C)(scope ref inout(C)[] str) @trusted pure nothrow
-if (isAutodecodableString!(C[]))
+void popFrontDecoded(C)(scope ref inout(C)[] str) @trusted pure nothrow
 {
     import std.algorithm.comparison : min;
 
@@ -2432,7 +2382,7 @@ equivalent to `popBack(array)`. For $(GLOSSARY narrow strings), $(D
 popFront) automatically eliminates the last $(GLOSSARY code point).
 */
 void popBack(T)(scope ref inout(T)[] a) @safe pure nothrow @nogc
-if (!isAutodecodableString!(T[]) && !is(T[] == void[]))
+if (!is(T[] == void[]))
 {
     assert(a.length);
     a = a[0 .. $ - 1];
@@ -2454,8 +2404,7 @@ if (!isAutodecodableString!(T[]) && !is(T[] == void[]))
 }
 
 /// ditto
-void popBack(T)(scope ref inout(T)[] a) @safe pure
-if (isAutodecodableString!(T[]))
+void popBackDecoded(T)(scope ref inout(T)[] a) @safe pure
 {
     import std.utf : strideBack;
     assert(a.length, "Attempting to popBack() past the front of an array of " ~ T.stringof);
@@ -2494,15 +2443,37 @@ if (isAutodecodableString!(T[]))
 EXPERIMENTAL: to try out removing autodecoding, set the version
 `NoAutodecodeStrings`. Most things are expected to fail with this version
 currently.
+NOTE(Kapendev): Auto decoding was removed.
 */
-version (NoAutodecodeStrings)
-{
-    enum autodecodeStrings = false;
+enum autodecodeStrings = false;
+
+// Helper for unittests that want decoded strings.
+struct DecodedString(S) {
+    S data;
+
+    dchar front() {
+        return data.frontDecoded;
+    }
+
+    void popFront() {
+        return data.popFrontDecoded();
+    }
+
+    dchar back() {
+        return data.backDecoded;
+    }
+
+    void popBack() {
+        return data.popFrontDecoded();
+    }
+
+    bool empty() {
+        return data.empty;
+    }
 }
-else
-{
-    ///
-    enum autodecodeStrings = true;
+
+DecodedString!S decodedString(S)(S data) {
+    return DecodedString!S(data);
 }
 
 /**
@@ -2514,7 +2485,7 @@ front) automatically returns the first $(GLOSSARY code point) as _a $(D
 dchar).
 */
 @property ref inout(T) front(T)(return scope inout(T)[] a) @safe pure nothrow @nogc
-if (!isAutodecodableString!(T[]) && !is(T[] == void[]))
+if (!is(T[] == void[]))
 {
     assert(a.length, "Attempting to fetch the front of an empty array of " ~ T.stringof);
     return a[0];
@@ -2542,8 +2513,7 @@ if (!isAutodecodableString!(T[]) && !is(T[] == void[]))
 }
 
 /// ditto
-@property dchar front(T)(scope const(T)[] a) @safe pure
-if (isAutodecodableString!(T[]))
+@property dchar frontDecoded(T)(scope const(T)[] a) @safe pure
 {
     import std.utf : decode;
     assert(a.length, "Attempting to fetch the front of an empty array of " ~ T.stringof);
@@ -2560,7 +2530,7 @@ back) automatically returns the last $(GLOSSARY code point) as _a $(D
 dchar).
 */
 @property ref inout(T) back(T)(return scope inout(T)[] a) @safe pure nothrow @nogc
-if (!isAutodecodableString!(T[]) && !is(T[] == void[]))
+if (!is(T[] == void[]))
 {
     assert(a.length, "Attempting to fetch the back of an empty array of " ~ T.stringof);
     return a[$ - 1];
@@ -2586,8 +2556,7 @@ if (!isAutodecodableString!(T[]) && !is(T[] == void[]))
 
 /// ditto
 // Specialization for strings
-@property dchar back(T)(scope const(T)[] a) @safe pure
-if (isAutodecodableString!(T[]))
+@property dchar backDecoded(T)(scope const(T)[] a) @safe pure
 {
     import std.utf : decode, strideBack;
     assert(a.length, "Attempting to fetch the back of an empty array of " ~ T.stringof);

@@ -102,7 +102,7 @@ public import std.range.primitives : save, empty, popFront, popBack, front, back
  *      allocated and initialized array
  */
 ForeachType!Range[] array(Range)(Range r)
-if (isIterable!Range && !isAutodecodableString!Range && !isInfinite!Range)
+if (isIterable!Range && !isInfinite!Range)
 {
     if (__ctfe)
     {
@@ -170,7 +170,7 @@ if (isIterable!Range && !isAutodecodableString!Range && !isInfinite!Range)
 
 /// ditto
 ForeachType!(typeof((*Range).init))[] array(Range)(Range r)
-if (is(Range == U*, U) && isIterable!U && !isAutodecodableString!Range && !isInfinite!Range)
+if (is(Range == U*, U) && isIterable!U && !isInfinite!Range)
 {
     return array(*r);
 }
@@ -293,30 +293,6 @@ if (is(Range == U*, U) && isIterable!U && !isAutodecodableString!Range && !isInf
         @safe pure nothrow void popFront(){empty = true;}
     }
     R().array;
-}
-
-/**
-Convert a narrow autodecoding string to an array type that fully supports
-random access.  This is handled as a special case and always returns an array
-of `dchar`
-
-NOTE: This function is never used when autodecoding is turned off.
-
-Params:
-    str = `isNarrowString` to be converted to an array of `dchar`
-Returns:
-    a `dchar[]`, `const(dchar)[]`, or `immutable(dchar)[]` depending on the constness of
-    the input.
-*/
-CopyTypeQualifiers!(ElementType!String,dchar)[] array(String)(scope String str)
-if (isAutodecodableString!String)
-{
-    import std.utf : toUTF32;
-    auto temp = str.toUTF32;
-    /* Unsafe cast. Allowed because toUTF32 makes a new array
-       and copies all the elements.
-     */
-    return () @trusted { return cast(CopyTypeQualifiers!(ElementType!String, dchar)[]) temp; } ();
 }
 
 ///
